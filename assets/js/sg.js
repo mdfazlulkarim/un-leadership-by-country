@@ -100,14 +100,16 @@
   function strawBars(cands, polls) {
     var pollNums = Array.from(new Set(polls.map(function (p) { return +p.poll; }))).sort(d3.ascending);
     if (strawState.poll == null) strawState.poll = pollNums[pollNums.length - 1];
-    var pollDate = {}; polls.forEach(function (p) { pollDate[+p.poll] = U.parseDate(p.date); });
+    var pollDate = {}, pollCC = {};
+    polls.forEach(function (p) { pollDate[+p.poll] = U.parseDate(p.date); if (p.colour_coded === "yes") pollCC[+p.poll] = true; });
 
     // poll buttons
     var bar = document.getElementById("straw-polls");
     bar.replaceChildren();
     pollNums.forEach(function (n) {
       var b = el("button", { type: "button", "aria-pressed": n === strawState.poll ? "true" : "false" }, U.fmtShort(pollDate[n]));
-      b.setAttribute("aria-label", "Straw poll " + n + ", " + U.fmtDate(pollDate[n]));
+      if (pollCC[n]) b.classList.add("cc");
+      b.setAttribute("aria-label", "Straw poll " + n + ", " + U.fmtDate(pollDate[n]) + (pollCC[n] ? ", colour-coded ballots" : ""));
       b.addEventListener("click", function () { strawState.poll = n; strawBars(cands, polls); });
       bar.appendChild(b);
     });
