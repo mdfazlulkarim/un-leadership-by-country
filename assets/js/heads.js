@@ -24,6 +24,7 @@
   }[PAGE];
 
   var filter = { show: "all", region: "all" };
+  var X = window.UNLX, CTX = null;
 
   function headName(r) { return r.head || "Name not confirmed"; }
   function isActing(r) { return r.acting === "yes"; }
@@ -37,7 +38,11 @@
   /* ---------------------------------------------------------------- entity dialog */
   function openEntity(r) {
     var body = el("div", { "class": "ent-dialog" });
-    body.appendChild(el("p", { "class": "sub", style: "margin-top:0" }, r.name + " · " + r.group));
+    var dh = el("div", { "class": "dlg-head" });
+    var pr = CTX && CTX.profiles[r.acronym];
+    dh.appendChild(X.logoTile(r.acronym, pr ? pr.logo : "", "lg"));
+    dh.appendChild(el("p", { "class": "sub" }, r.name + " · " + r.group));
+    body.appendChild(dh);
     var who = el("div", { "class": "ent-who" });
     var h = el("p", { "class": "ent-who-name" });
     if (r.nationality) h.appendChild(U.flag(r.nationality, "lg"));
@@ -54,7 +59,7 @@
     add("Status", isActing(r) ? "Acting head" : "");
     add("Note", r.note);
     body.appendChild(dl);
-    body.appendChild(el("p", { "class": "card-note" }, "Past heads of each entity will be added in a later update."));
+    if (CTX) body.appendChild(X.historyBlock(r, CTX));
     var foot = el("div", { "class": "btn-row", style: "margin:0" });
     var a1 = el("a", { "class": "btn", href: r.official_url, target: "_blank", rel: "noopener" });
     a1.appendChild(el("i", { "class": "ico huma-link", "aria-hidden": "true" })); a1.appendChild(document.createTextNode("Official website"));
@@ -84,6 +89,8 @@
       list.forEach(function (r) {
         var b = el("button", { type: "button", "class": "ent" + (PAGE === "secretariat" ? " is-sec" : ""), "data-acr": r.acronym });
         var top = el("span", { "class": "ent-top" });
+        var prf = CTX && CTX.profiles[r.acronym];
+        top.appendChild(X.logoTile(r.acronym, prf ? prf.logo : ""));
         top.appendChild(el("span", { "class": "ent-acr" }, r.acronym));
         if (isActing(r)) top.appendChild(el("span", { "class": "badge" }, "Acting"));
         b.appendChild(top);
@@ -283,9 +290,25 @@
     d3.csv(U.data("un_entity_heads.csv")),
     d3.csv(U.data("countries.csv")),
     d3.json(U.data("meta.json")),
-    U.loadAtlas()
+    U.loadAtlas(),
+    d3.csv(U.data("entity_heads_history.csv")),
+    d3.csv(U.data("entity_profiles.csv")),
+    d3.csv(U.data("agency_finance.csv")),
+    d3.csv(U.data("agency_grades.csv"))
   ]).then(function (res) {
     var all = res[0], countries = res[1], meta = res[2], world = res[3];
+    var profiles = {}; res[5].forEach(function (p) { profiles[p.acronym] = p; });
+    var finance = {}; res[6].forEach(function (f) { (finance[f.entity] = finance[f.entity] || []).push(f); });
+    Object.keys(finance).forEach(function (k) { finance[k].sort(function (a, b) { return a.year - b.year; }); });
+    var grades = {}; res[7].forEach(function (g) { if (!grades[g.entity] || +g.year > +grades[g.entity].year) grades[g.entity] = g; });
+    var per = Object.keys(grades).map(function (k) { return X.seniorStats(grades[k]); }).filter(function (s) { return s.prof >= 40; }).map(function (s) { return s.per100; });
+    var hist = res[4], hasHist = {}; hist.forEach(function (h) { hasHist[h.acronym] = 1; });
+    var cMap = {}; countries.forEach(function (c) { cMap[c.member_state] = c; });
+    all.forEach(function (r) {
+      if (hasHist[r.acronym] || !r.since || !r.nationality) return;
+      hist.push({ page: r.page, acronym: r.acronym, seq: "1", name: r.head, nationality: r.nationality, display_nationality: "", regional_group: r.regional_group || (cMap[r.nationality] || {}).regional_group || "", start: r.since, end: "", acting: r.acting, note: "Earlier heads not compiled", _currentOnly: true });
+    });
+    CTX = { page: PAGE, hist: hist, profiles: profiles, finance: finance, grades: grades, countries: countries, world: world, medianPer100: d3.median(per) || 0 };
     U.registerCountries(countries);
     document.querySelectorAll("[data-asof]").forEach(function (n) { n.textContent = U.fmtDate(U.parseDate(meta.as_of)); });
     var rows = all.filter(function (r) { return r.page === PAGE; });
@@ -300,6 +323,18 @@
     function drawAll() { drawMap(world, countries, byNat); drawRegions(rows, countries); drawTopCountries(byNat); }
     drawAll();
     U.onResize(drawAll);
+    if (document.getElementById("power-map")) X.power(CTX, { from: 1946 });
+    var names = {}; all.forEach(function (r) { names[r.acronym] = { name: r.name, logo: profiles[r.acronym] ? profiles[r.acronym].logo : "" }; });
+    var emblem = "https://commons.wikimedia.org/wiki/Special:FilePath/UN_emblem_blue.svg?width=240";
+    names["UN Secretariat"] = { name: "UN Secretariat (regular budget and extrabudgetary funds)", logo: emblem };
+    names["UN Peacekeeping"] = { name: "UN peacekeeping operations", logo: emblem };
+    function drawMoney() {
+      if (document.getElementById("money-rank")) X.moneyRank("money-rank", finance, Object.keys(names).reduce(function (o, k) { o[k] = names[k].name; return o; }, {}), PAGE === "secretariat" ? ["UN Secretariat", "UN Peacekeeping"] : null);
+      if (document.getElementById("senior-chart")) X.seniorChart("senior-chart", grades, ["UN Secretariat"], 40);
+    }
+    drawMoney();
+    if (document.getElementById("money-sparks")) X.sparkGrid("money-sparks", finance, names, PAGE === "secretariat" ? ["UN Secretariat", "UN Peacekeeping"] : null);
+    U.onResize(drawMoney);
 
     // open an entity from the address, for example #UNICEF
     function fromHash() {
